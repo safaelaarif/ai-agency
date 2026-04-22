@@ -1,0 +1,530 @@
+import { useState, useEffect, useRef } from "react";
+
+const ANTHROPIC_API = "https://api.anthropic.com/v1/messages";
+
+async function callClaude(systemPrompt, userPrompt, maxTokens = 1000) {
+  const res = await fetch(ANTHROPIC_API, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: "claude-sonnet-4-20250514",
+      max_tokens: maxTokens,
+      system: systemPrompt,
+      messages: [{ role: "user", content: userPrompt }],
+    }),
+  });
+  const data = await res.json();
+  return data.content?.[0]?.text || "";
+}
+
+// ── Palette & tokens ──────────────────────────────────────────────────────────
+const C = {
+  bg: "#0a0a0f",
+  surface: "#111118",
+  card: "#16161f",
+  border: "#23232e",
+  accent: "#ff4d6d",
+  gold: "#f5a623",
+  teal: "#00c9b1",
+  blue: "#4f8ef7",
+  text: "#e8e8f0",
+  muted: "#6b6b80",
+};
+
+const css = `
+  @import url('https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Mono:wght@300;400;500&display=swap');
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: ${C.bg};
+    color: ${C.text};
+    font-family: 'Syne', sans-serif;
+    min-height: 100vh;
+  }
+
+  .mono { font-family: 'DM Mono', monospace; }
+
+  /* scrollbar */
+  ::-webkit-scrollbar { width: 4px; }
+  ::-webkit-scrollbar-track { background: ${C.bg}; }
+  ::-webkit-scrollbar-thumb { background: ${C.border}; border-radius: 2px; }
+
+  /* layout */
+  .shell { display: flex; min-height: 100vh; }
+
+  /* sidebar */
+  .sidebar {
+    width: 220px; min-width: 220px;
+    background: ${C.surface};
+    border-right: 1px solid ${C.border};
+    display: flex; flex-direction: column;
+    padding: 28px 0;
+    position: sticky; top: 0; height: 100vh;
+  }
+  .logo {
+    padding: 0 24px 32px;
+    font-size: 18px; font-weight: 800; letter-spacing: -0.5px;
+    line-height: 1.1;
+  }
+  .logo span { color: ${C.accent}; }
+  .logo small {
+    display: block; font-size: 10px; font-weight: 400;
+    color: ${C.muted}; letter-spacing: 2px; text-transform: uppercase; margin-top: 2px;
+  }
+  .nav-item {
+    display: flex; align-items: center; gap: 10px;
+    padding: 11px 24px; cursor: pointer;
+    font-size: 13px; font-weight: 600; letter-spacing: 0.3px;
+    color: ${C.muted}; border: none; background: none; width: 100%; text-align: left;
+    transition: color 0.15s, background 0.15s;
+  }
+  .nav-item:hover { color: ${C.text}; background: rgba(255,255,255,0.03); }
+  .nav-item.active { color: ${C.text}; background: rgba(255,77,109,0.08); border-right: 2px solid ${C.accent}; }
+  .nav-icon { font-size: 16px; width: 20px; text-align: center; }
+  .nav-tag {
+    margin-left: auto; font-size: 9px; font-family: 'DM Mono', monospace;
+    background: ${C.accent}; color: #fff; padding: 1px 6px; border-radius: 20px;
+  }
+
+  /* main */
+  .main { flex: 1; overflow-y: auto; padding: 36px 40px; }
+
+  .page-header { margin-bottom: 32px; }
+  .page-title { font-size: 26px; font-weight: 800; letter-spacing: -0.5px; }
+  .page-sub { color: ${C.muted}; font-size: 13px; margin-top: 4px; }
+
+  /* cards */
+  .card {
+    background: ${C.card};
+    border: 1px solid ${C.border};
+    border-radius: 14px; padding: 24px;
+    margin-bottom: 20px;
+  }
+  .card-label {
+    font-size: 10px; font-weight: 700; letter-spacing: 2px;
+    text-transform: uppercase; color: ${C.muted}; margin-bottom: 16px;
+  }
+
+  /* grid */
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; }
+
+  /* stat pill */
+  .stat-pill {
+    background: ${C.surface};
+    border: 1px solid ${C.border};
+    border-radius: 12px; padding: 18px 20px;
+  }
+  .stat-label { font-size: 11px; color: ${C.muted}; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; }
+  .stat-val { font-size: 28px; font-weight: 800; margin: 6px 0 2px; letter-spacing: -1px; }
+  .stat-chg { font-size: 11px; font-family: 'DM Mono', monospace; }
+  .up { color: ${C.teal}; } .down { color: ${C.accent}; }
+
+  /* form elements */
+  .field {
+    display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px;
+  }
+  label { font-size: 11px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase; color: ${C.muted}; }
+  input, textarea, select {
+    background: ${C.surface}; border: 1px solid ${C.border};
+    border-radius: 9px; padding: 11px 14px;
+    color: ${C.text}; font-family: 'Syne', sans-serif; font-size: 13px;
+    outline: none; transition: border 0.15s;
+    width: 100%;
+  }
+  input:focus, textarea:focus, select:focus { border-color: ${C.accent}; }
+  select option { background: ${C.surface}; }
+  textarea { resize: vertical; min-height: 80px; }
+
+  /* btn */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    padding: 11px 22px; border-radius: 9px; border: none; cursor: pointer;
+    font-family: 'Syne', sans-serif; font-size: 13px; font-weight: 700; letter-spacing: 0.3px;
+    transition: opacity 0.15s, transform 0.1s;
+  }
+  .btn:hover { opacity: 0.88; transform: translateY(-1px); }
+  .btn:active { transform: translateY(0); }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+  .btn-primary { background: ${C.accent}; color: #fff; }
+  .btn-ghost { background: ${C.surface}; color: ${C.text}; border: 1px solid ${C.border}; }
+  .btn-teal { background: ${C.teal}; color: #0a0a0f; }
+  .btn-sm { padding: 7px 14px; font-size: 12px; }
+
+  /* output box */
+  .output-box {
+    background: ${C.surface}; border: 1px solid ${C.border}; border-radius: 9px;
+    padding: 16px; font-size: 13px; line-height: 1.7; white-space: pre-wrap;
+    min-height: 80px; max-height: 340px; overflow-y: auto;
+    font-family: 'DM Mono', monospace; color: ${C.text};
+  }
+  .output-placeholder { color: ${C.muted}; font-style: italic; }
+
+  /* chat */
+  .chat-msgs {
+    height: 280px; overflow-y: auto; padding: 16px;
+    background: ${C.surface}; border: 1px solid ${C.border}; border-radius: 9px;
+    margin-bottom: 12px; display: flex; flex-direction: column; gap: 12px;
+  }
+  .msg { display: flex; gap: 10px; align-items: flex-start; }
+  .msg-avatar {
+    width: 28px; height: 28px; border-radius: 50%; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center; font-size: 13px;
+  }
+  .msg-user .msg-avatar { background: ${C.accent}; }
+  .msg-bot .msg-avatar { background: ${C.teal}; }
+  .msg-bubble {
+    background: ${C.card}; border: 1px solid ${C.border};
+    border-radius: 10px; padding: 10px 14px; font-size: 13px; line-height: 1.6; max-width: 80%;
+  }
+  .msg-user { flex-direction: row-reverse; }
+  .msg-user .msg-bubble { background: rgba(255,77,109,0.12); border-color: rgba(255,77,109,0.25); }
+
+  .chat-input-row { display: flex; gap: 8px; }
+  .chat-input-row input { flex: 1; }
+
+  /* ad cards */
+  .ad-preview {
+    border: 1px solid ${C.border}; border-radius: 12px; overflow: hidden;
+    background: ${C.surface}; margin-top: 12px;
+  }
+  .ad-preview-header {
+    padding: 12px 16px; border-bottom: 1px solid ${C.border};
+    font-size: 11px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase; color: ${C.muted};
+    display: flex; align-items: center; gap: 8px;
+  }
+  .ad-preview-header .dot { width: 6px; height: 6px; border-radius: 50%; background: ${C.gold}; }
+  .ad-content { padding: 16px; white-space: pre-wrap; font-size: 13px; line-height: 1.7; }
+
+  /* tabs */
+  .tabs { display: flex; gap: 4px; margin-bottom: 20px; }
+  .tab {
+    padding: 8px 18px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 600;
+    background: none; border: 1px solid ${C.border}; color: ${C.muted};
+    transition: all 0.15s;
+  }
+  .tab.active { background: ${C.accent}; color: #fff; border-color: ${C.accent}; }
+
+  /* spinner */
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .spinner { width: 16px; height: 16px; border: 2px solid rgba(255,255,255,0.2); border-top-color: #fff; border-radius: 50%; animation: spin 0.6s linear infinite; }
+
+  /* badge */
+  .badge { display: inline-block; padding: 2px 10px; border-radius: 20px; font-size: 10px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; }
+  .badge-accent { background: rgba(255,77,109,0.15); color: ${C.accent}; border: 1px solid rgba(255,77,109,0.25); }
+  .badge-teal { background: rgba(0,201,177,0.12); color: ${C.teal}; border: 1px solid rgba(0,201,177,0.2); }
+
+  /* divider */
+  .divider { border: none; border-top: 1px solid ${C.border}; margin: 20px 0; }
+
+  /* platform row */
+  .platform-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+  .platform-btn {
+    padding: 6px 14px; border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer;
+    border: 1px solid ${C.border}; background: ${C.surface}; color: ${C.muted};
+    transition: all 0.15s;
+  }
+  .platform-btn.sel { border-color: ${C.gold}; color: ${C.gold}; background: rgba(245,166,35,0.08); }
+`;
+
+// ─── TOOLS ───────────────────────────────────────────────────────────────────
+
+function ContentTool() {
+  const [brand, setBrand] = useState("");
+  const [topic, setTopic] = useState("");
+  const [format, setFormat] = useState("Instagram post");
+  const [tone, setTone] = useState("Professionnel");
+  const [lang, setLang] = useState("Français");
+  const [output, setOutput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [tab, setTab] = useState("post");
+
+  async function generate() {
+    if (!brand || !topic) return;
+    setLoading(true); setOutput("");
+    const formats = tab === "post"
+      ? `${format} optimisé pour l'engagement`
+      : tab === "blog" ? "Article de blog SEO (titre H1, intro, 3 sections, conclusion, CTA)" : "Thread Twitter/X de 5-7 tweets";
+    const sys = `Tu es un expert copywriter en marketing digital. Génère du contenu percutant. Réponds uniquement avec le contenu final, prêt à publier. Langue: ${lang}.`;
+    const prompt = `Marque: ${brand}\nSujet/Produit: ${topic}\nFormat: ${formats}\nTon: ${tone}\n\nCrée un contenu original et engageant.`;
+    const res = await callClaude(sys, prompt, 900);
+    setOutput(res); setLoading(false);
+  }
+
+  return (
+    <div>
+      <div className="tabs">
+        {[["post","📱 Post Social"],["blog","📝 Blog"],["thread","🧵 Thread"]].map(([k,l])=>(
+          <button key={k} className={`tab${tab===k?" active":""}`} onClick={()=>setTab(k)}>{l}</button>
+        ))}
+      </div>
+      <div className="grid2">
+        <div>
+          <div className="field"><label>Nom de la marque</label><input value={brand} onChange={e=>setBrand(e.target.value)} placeholder="ex: Argan Beauty"/></div>
+          <div className="field"><label>Sujet / Produit</label><textarea value={topic} onChange={e=>setTopic(e.target.value)} placeholder="Décrivez le produit ou la campagne..." rows={3}/></div>
+          {tab==="post" && (
+            <div className="field"><label>Format</label>
+              <select value={format} onChange={e=>setFormat(e.target.value)}>
+                {["Instagram post","Facebook post","LinkedIn post","Instagram caption","Story concept"].map(f=><option key={f}>{f}</option>)}
+              </select>
+            </div>
+          )}
+          <div className="grid2" style={{gap:12}}>
+            <div className="field"><label>Ton</label>
+              <select value={tone} onChange={e=>setTone(e.target.value)}>
+                {["Professionnel","Décontracté","Inspirant","Urgence","Humoristique","Luxe"].map(t=><option key={t}>{t}</option>)}
+              </select>
+            </div>
+            <div className="field"><label>Langue</label>
+              <select value={lang} onChange={e=>setLang(e.target.value)}>
+                {["Français","Arabe (Darija)","Anglais","Arabe classique"].map(l=><option key={l}>{l}</option>)}
+              </select>
+            </div>
+          </div>
+          <button className="btn btn-primary" style={{width:"100%"}} onClick={generate} disabled={loading||!brand||!topic}>
+            {loading ? <><div className="spinner"/>Génération...</> : "⚡ Générer le contenu"}
+          </button>
+        </div>
+        <div>
+          <div className="card-label">Aperçu du contenu</div>
+          <div className="output-box">
+            {output ? output : <span className="output-placeholder">Le contenu généré apparaîtra ici…</span>}
+          </div>
+          {output && (
+            <button className="btn btn-ghost btn-sm" style={{marginTop:10}} onClick={()=>navigator.clipboard.writeText(output)}>
+              📋 Copier
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AdsTool() {
+  const [brand, setBrand] = useState("");
+  const [product, setProduct] = useState("");
+  const [budget, setBudget] = useState("500$");
+  const [objective, setObjective] = useState("Conversions");
+  const [platforms, setPlatforms] = useState(["Meta"]);
+  const [output, setOutput] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const allPlatforms = ["Meta","Google","TikTok","LinkedIn","Snapchat"];
+  const togglePlatform = (p) => setPlatforms(prev => prev.includes(p) ? prev.filter(x=>x!==p) : [...prev, p]);
+
+  async function generate() {
+    if (!brand || !product) return;
+    setLoading(true); setOutput("");
+    const sys = `Tu es un expert média buyer et copywriter publicitaire. Génère des copies d'annonces prêtes à diffuser, structurées clairement par plateforme. Sois précis, impactant, orienté conversion.`;
+    const prompt = `Marque: ${brand}\nProduit/Service: ${product}\nBudget: ${budget}\nObjectif: ${objective}\nPlateformes: ${platforms.join(", ")}\n\nGénère pour chaque plateforme:\n- Titre accrocheur\n- Description principale\n- CTA\n- Conseil de ciblage\n- Format recommandé`;
+    const res = await callClaude(sys, prompt, 1000);
+    setOutput(res); setLoading(false);
+  }
+
+  return (
+    <div className="grid2">
+      <div>
+        <div className="field"><label>Marque</label><input value={brand} onChange={e=>setBrand(e.target.value)} placeholder="ex: Maroc Cosmetics"/></div>
+        <div className="field"><label>Produit / Offre</label><textarea value={product} onChange={e=>setProduct(e.target.value)} placeholder="Décrivez votre offre, avantages clés, prix..." rows={3}/></div>
+        <div className="field">
+          <label>Plateformes publicitaires</label>
+          <div className="platform-row">
+            {allPlatforms.map(p=>(
+              <button key={p} className={`platform-btn${platforms.includes(p)?" sel":""}`} onClick={()=>togglePlatform(p)}>{p}</button>
+            ))}
+          </div>
+        </div>
+        <div className="grid2" style={{gap:12}}>
+          <div className="field"><label>Budget mensuel</label>
+            <select value={budget} onChange={e=>setBudget(e.target.value)}>
+              {["500$","1 000$","2 500$","5 000$","10 000$+"].map(b=><option key={b}>{b}</option>)}
+            </select>
+          </div>
+          <div className="field"><label>Objectif</label>
+            <select value={objective} onChange={e=>setObjective(e.target.value)}>
+              {["Conversions","Trafic","Notoriété","Leads","Ventes catalogue"].map(o=><option key={o}>{o}</option>)}
+            </select>
+          </div>
+        </div>
+        <button className="btn btn-primary" style={{width:"100%"}} onClick={generate} disabled={loading||!brand||!product||!platforms.length}>
+          {loading ? <><div className="spinner"/>Création...</> : "🎯 Créer les annonces"}
+        </button>
+      </div>
+      <div>
+        {output ? (
+          <div className="ad-preview">
+            <div className="ad-preview-header"><div className="dot"/><span>Copies publicitaires générées</span><span className="badge badge-accent" style={{marginLeft:"auto"}}>{platforms.join(" · ")}</span></div>
+            <div className="ad-content">{output}</div>
+          </div>
+        ) : (
+          <div style={{height:"100%",display:"flex",alignItems:"center",justifyContent:"center",color:C.muted,fontSize:13,textAlign:"center",flexDirection:"column",gap:8}}>
+            <div style={{fontSize:32}}>📣</div>
+            <div>Vos copies d'annonces<br/>apparaîtront ici</div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ChatbotTool() {
+  const [clientName, setClientName] = useState("");
+  const [sector, setSector] = useState("E-commerce");
+  const [persona, setPersona] = useState("");
+  const [msgs, setMsgs] = useState([]);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [configured, setConfigured] = useState(false);
+  const chatRef = useRef(null);
+
+  useEffect(() => {
+    if (chatRef.current) chatRef.current.scrollTop = chatRef.current.scrollHeight;
+  }, [msgs]);
+
+  function configure() {
+    if (!clientName) return;
+    setConfigured(true);
+    setMsgs([{
+      role: "bot",
+      text: `Bonjour ! 👋 Je suis l'assistant de **${clientName}**. Comment puis-je vous aider aujourd'hui ?`
+    }]);
+  }
+
+  async function send() {
+    if (!input.trim() || loading) return;
+    const userMsg = input.trim();
+    setInput("");
+    setMsgs(prev => [...prev, { role: "user", text: userMsg }]);
+    setLoading(true);
+
+    const history = msgs.map(m => ({
+      role: m.role === "user" ? "user" : "assistant",
+      content: m.text
+    }));
+
+    const sys = `Tu es un assistant commercial intelligent pour "${clientName}", une entreprise du secteur ${sector}. ${persona ? `Contexte: ${persona}` : ""}\n\nSois professionnel, utile, concis. Réponds en français. Guide le client vers une conversion. Ne dépasse pas 3 phrases par réponse.`;
+
+    const res = await fetch(ANTHROPIC_API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "claude-sonnet-4-20250514",
+        max_tokens: 400,
+        system: sys,
+        messages: [...history, { role: "user", content: userMsg }],
+      }),
+    });
+    const data = await res.json();
+    const botText = data.content?.[0]?.text || "Je suis là pour vous aider !";
+    setMsgs(prev => [...prev, { role: "bot", text: botText }]);
+    setLoading(false);
+  }
+
+  if (!configured) {
+    return (
+      <div style={{maxWidth:480}}>
+        <div className="card-label">Configuration du chatbot client</div>
+        <div className="field"><label>Nom de l'entreprise cliente</label><input value={clientName} onChange={e=>setClientName(e.target.value)} placeholder="ex: Zara Maroc"/></div>
+        <div className="field"><label>Secteur d'activité</label>
+          <select value={sector} onChange={e=>setSector(e.target.value)}>
+            {["E-commerce","Immobilier","Restauration","Mode & Beauté","Services B2B","Santé","Education","Tourisme"].map(s=><option key={s}>{s}</option>)}
+          </select>
+        </div>
+        <div className="field"><label>Informations sur l'entreprise (optionnel)</label>
+          <textarea value={persona} onChange={e=>setPersona(e.target.value)} placeholder="Produits phares, offres spéciales, FAQ, conditions..." rows={4}/>
+        </div>
+        <button className="btn btn-teal" onClick={configure} disabled={!clientName}>🤖 Lancer le chatbot</button>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:16}}>
+        <div className="badge badge-teal">🟢 Chatbot actif</div>
+        <span style={{fontSize:13,color:C.muted}}>{clientName} · {sector}</span>
+        <button className="btn btn-ghost btn-sm" style={{marginLeft:"auto"}} onClick={()=>{setConfigured(false);setMsgs([]);}}>Reconfigurer</button>
+      </div>
+      <div className="chat-msgs" ref={chatRef}>
+        {msgs.map((m, i) => (
+          <div key={i} className={`msg msg-${m.role}`}>
+            <div className="msg-avatar">{m.role==="user"?"👤":"🤖"}</div>
+            <div className="msg-bubble">{m.text}</div>
+          </div>
+        ))}
+        {loading && (
+          <div className="msg msg-bot">
+            <div className="msg-avatar">🤖</div>
+            <div className="msg-bubble"><div className="spinner"/></div>
+          </div>
+        )}
+      </div>
+      <div className="chat-input-row">
+        <input value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>e.key==="Enter"&&send()} placeholder="Testez le chatbot de votre client..." disabled={loading}/>
+        <button className="btn btn-teal" onClick={send} disabled={loading||!input.trim()}>Envoyer</button>
+      </div>
+      <div style={{fontSize:11,color:C.muted,marginTop:8}}>💡 Testez comme si vous étiez un client final — montrez cet aperçu à votre client.</div>
+    </div>
+  );
+}
+
+// ─── NAV ─────────────────────────────────────────────────────────────────────
+const PAGES = [
+  { id: "content", icon: "✍️", label: "Contenu AI", tag: null },
+  { id: "ads", icon: "📣", label: "Publicité AI", tag: null },
+  { id: "chatbot", icon: "🤖", label: "Chatbot Client", tag: "NEW" },
+];
+
+const PAGE_META = {
+  content: { title: "Générateur de Contenu", sub: "Posts, blogs et threads créés par l'IA en secondes" },
+  ads: { title: "Créateur de Publicités", sub: "Copies d'annonces optimisées pour chaque plateforme" },
+  chatbot: { title: "Chatbot Intelligent", sub: "Configurez et testez l'assistant de votre client" },
+};
+
+// ─── APP ─────────────────────────────────────────────────────────────────────
+export default function App() {
+  const [page, setPage] = useState("content");
+  const meta = PAGE_META[page];
+
+  return (
+    <>
+      <style>{css}</style>
+      <div className="shell">
+        {/* Sidebar */}
+        <nav className="sidebar">
+          <div className="logo">
+            NOVA<span>.</span>AI<br/>
+            <small>Marketing Agency</small>
+          </div>
+          {PAGES.map(p => (
+            <button key={p.id} className={`nav-item${page===p.id?" active":""}`} onClick={()=>setPage(p.id)}>
+              <span className="nav-icon">{p.icon}</span>
+              {p.label}
+              {p.tag && <span className="nav-tag">{p.tag}</span>}
+            </button>
+          ))}
+          <hr className="divider" style={{margin:"auto 24px 16px",marginTop:"auto"}}/>
+          <div style={{padding:"0 24px",fontSize:11,color:C.muted,lineHeight:1.6}}>
+            Suite d'outils IA<br/>pour agence digitale
+          </div>
+        </nav>
+
+        {/* Main */}
+        <main className="main">
+          <div className="page-header">
+            <div className="page-title">{meta.title}</div>
+            <div className="page-sub mono">{meta.sub}</div>
+          </div>
+
+          <div className="card">
+            {page === "content" && <ContentTool />}
+            {page === "ads"     && <AdsTool />}
+            {page === "chatbot" && <ChatbotTool />}
+          </div>
+        </main>
+      </div>
+    </>
+  );
+}
